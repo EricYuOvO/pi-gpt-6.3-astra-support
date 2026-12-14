@@ -1,0 +1,10 @@
+node_modules/
+*.tgz
+coverage/
+dist/
+.env
+.env.*
+.npmrc
+.pi/
+.DS_Store
+*.log

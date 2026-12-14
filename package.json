@@ -1,0 +1,22 @@
+{
+  "name": "pi-gpt-6.3-astra-support",
+  "version": "0.0.0-dev.0",
+  "private": true,
+  "description": "Opt-in persistent reasoning for GPT-6.3 Astra in Pi's OpenAI Responses API transport",
+  "type": "module",
+  "keywords": ["pi-package", "openai", "persistent-reasoning"],
+  "engines": { "node": ">=22.19.0" },
+  "files": ["src/", "README.md"],
+  "pi": { "extensions": ["./src/index.ts"] },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --experimental-strip-types --test test/*.test.ts",
+    "check": "npm run typecheck && npm test"
+  },
+  "peerDependencies": { "@earendil-works/pi-coding-agent": "*" },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "1.10.0",
+    "@types/node": "^22.18.0",
+    "typescript": "5.9.3"
+  }
+}
