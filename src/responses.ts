@@ -1,7 +1,8 @@
-// OpenAI Responses (stateless HTTP/SSE), not Codex's subscription transport.
-// https://developers.openai.com/api/docs/guides/persistent-reasoning
-export const MODEL = "gpt-6.3-astra";
-export const API = "openai-responses";
+// Author: Eric Yu
+// Date: 2026-12-14
+
+// OpenAI Responses format (stateless HTTP/SSE). The server decides which
+// models support persistent reasoning, including provider-specific aliases.
 export type Item = Record<string, unknown>;
 
 export function isItem(value: unknown): value is Item {
@@ -28,7 +29,7 @@ function withoutFixedEffort(input: unknown[]): unknown[] {
 }
 
 export function persistentRequest(payload: unknown, history: Replay): Item | undefined {
-  if (!isItem(payload) || payload.model !== MODEL || !Array.isArray(payload.input) ||
+  if (!isItem(payload) || typeof payload.model !== "string" || !payload.model.trim() || !Array.isArray(payload.input) ||
       "messages" in payload || payload.conversation != null || payload.previous_response_id != null ||
       payload.store === true || payload.background === true || payload.stream === false) return;
   const { truncation: _, reasoning_effort: _legacy, ...request } = payload;

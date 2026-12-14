@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import extension from "../src/index.ts";
-import { API, MODEL, type Item, persistentRequest, Replay, ResponseStream } from "../src/responses.ts";
+import { type Item, persistentRequest, Replay, ResponseStream } from "../src/responses.ts";
 
-const target = { id: MODEL, provider: "fixture", api: API };
+const target = { id: "gpt-6.3-astra", provider: "fixture", api: "openai-responses" };
 const cutoff = { type: "reasoning_deadline", id: "rd_1", deadline: "2030-02-02T12:00:00Z", reason: "activated" };
 const call = { type: "function_call", id: "fc_1", call_id: "call_1", name: "read", arguments: "{}" };
-const body = { model: MODEL, input: [], reasoning: { effort: "max" }, stream: true, store: false };
+const body = { model: target.id, input: [], reasoning: { effort: "max" }, stream: true, store: false };
 
 function harness(model = target, flag = false) {
   const handlers = new Map<string, (event: Item, context: unknown) => unknown>();
@@ -37,9 +37,9 @@ function harness(model = target, flag = false) {
     ctx, notices, emit, footer: () => footer, busy: () => { idle = false; },
     cmd: (args: string) => command(args, ctx),
     request: (payload: Item = body) => emit("before_provider_request", { payload }) as Item | undefined,
-    stream: (data: Item, provider = model.provider) => emit("provider_stream_event", { data, provider, api: API, model: MODEL }),
+    stream: (data: Item, provider = model.provider) => emit("provider_stream_event", { data, provider, api: model.api, model: model.id }),
     complete: (output: Item[]) => emit("provider_stream_event", {
-      provider: model.provider, api: API, model: MODEL, data: { type: "response.completed", response: { output } },
+      provider: model.provider, api: model.api, model: model.id, data: { type: "response.completed", response: { output } },
     }),
   };
 }
@@ -65,15 +65,26 @@ test("/persistent toggles independently of the thinking level; invalid args and 
   assert.equal(body.reasoning.effort, "max");
 });
 
-test("refuses Chat Completions, subscription Codex and non-Astra models", async () => {
-  for (const model of [{ ...target, api: "openai-completions" }, { ...target, api: "openai-codex-responses" },
-    { ...target, id: "gpt-6.2-astra" }]) {
-    const pi = harness(model, true);
-    await pi.cmd("on");
-    assert.match(pi.notices.at(-1)!, /未开启/);
-    assert.equal(pi.request(), undefined);
-    assert.equal(pi.footer(), undefined);
-  }
+test("a compatible request needs no model, provider or adapter allowlist", async () => {
+  const model = { id: "fixture-alias", provider: "custom", api: "custom-adapter" };
+  const pi = harness(model);
+  await pi.cmd("on");
+  const sent = pi.request({ ...body, model: model.id });
+  assert.equal(sent?.model, model.id);
+  assert.deepEqual(sent?.tools, [{ type: "clock" }]);
+  pi.complete([cutoff, call]);
+  assert.match(pi.footer()!, /2030-/);
+  pi.emit("model_select", { model: { ...model, id: "different" } });
+  assert.equal(pi.footer(), undefined);
+});
+
+test("a Chat Completions body passes through without Responses fields", () => {
+  const pi = harness({ ...target, api: "openai-completions" }, true);
+  const chat = { model: target.id, messages: [], reasoning_effort: "high" };
+  assert.equal(pi.request(chat), undefined);
+  assert.deepEqual(chat, { model: target.id, messages: [], reasoning_effort: "high" });
+  assert.equal(pi.footer(), undefined);
+  assert.match(pi.notices.at(-1)!, /Responses/);
 });
 
 test("busy mode cannot be toggled; changing provider, session or branch disarms it", async () => {
@@ -154,7 +165,7 @@ test("request rewrite is immutable and idempotent, removing only fixed effort se
 });
 
 test("unsupported requests pass through unmodified", () => {
-  for (const payload of [undefined, {}, { ...body, messages: [] }, { ...body, model: "other" },
+  for (const payload of [undefined, {}, { ...body, messages: [] }, { ...body, model: "" },
     { ...body, store: true }, { ...body, conversation: "conv_1" }, { ...body, previous_response_id: "resp_1" },
     { ...body, background: true }, { ...body, stream: false }]) {
     assert.equal(persistentRequest(payload, new Replay()), undefined);

@@ -1,12 +1,14 @@
 {
   "name": "pi-gpt-6.3-astra-support",
-  "version": "0.0.0-dev.0",
+  "version": "0.1.0",
+  "author": "Eric Yu",
+  "date": "2026-12-14",
   "private": true,
   "description": "Opt-in persistent reasoning for GPT-6.3 Astra in Pi's OpenAI Responses API transport",
   "type": "module",
   "keywords": ["pi-package", "openai", "persistent-reasoning"],
   "engines": { "node": ">=22.19.0" },
-  "files": ["src/", "README.md"],
+  "files": ["src/", "README.md", "README.zh-CN.md"],
   "pi": { "extensions": ["./src/index.ts"] },
   "scripts": {
     "typecheck": "tsc --noEmit",

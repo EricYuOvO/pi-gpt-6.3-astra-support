@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { format as formatUrl } from "node:url";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type ServerResponse } from "node:http";
 import { once } from "node:events";
@@ -56,27 +58,41 @@ function respond(res: ServerResponse, index: number, output: Item[]) {
 }
 
 type Request = { model: string; stream: boolean; store: boolean; reasoning: Item; tools: Item[]; input: Item[]; include: string[] };
-async function exercise(enabled: boolean, outputs: Item[][]) {
+async function exercise(enabled: boolean, outputs: Item[][] | "reject") {
+  const modelId = outputs === "reject" ? "fixture-alias" : model;
   const cwd = await mkdtemp(join(tmpdir(), "pi-astra-test-"));
   const requests: Request[] = [];
   const server = createServer(async (req, res) => {
-    if (req.method !== "POST" || req.url !== "/v1/responses" || requests.length >= outputs.length) {
+    if (req.method !== "POST" || req.url !== "/v1/responses") {
       res.writeHead(400).end("Unexpected request");
       return;
     }
     let body = "";
     for await (const chunk of req) body += chunk;
     const index = requests.push(JSON.parse(body)) - 1;
-    respond(res, index, outputs[index]!);
+    if (outputs === "reject") {
+      res.writeHead(400, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: {
+        type: "invalid_request_error", code: "unsupported_parameter",
+        param: "reasoning.experimental.persistent",
+        message: "Fixture model does not support persistent reasoning",
+      } }));
+      return;
+    }
+    const output = outputs[index];
+    if (output) respond(res, index, output);
+    else res.writeHead(400).end("Unexpected request");
   });
   try {
-    server.listen(0, "127.0.0.1");
+    server.listen(0, "localhost");
     await once(server, "listening");
     const address = server.address();
     assert.ok(address && typeof address === "object");
     const provider = {
-      api: "openai-responses", baseUrl: `http://127.0.0.1:${address.port}/v1`, apiKey: "loopback-only",
-      models: [{ id: model, reasoning: true, thinkingLevelMap: { off: null, minimal: null, max: "max" },
+      api: "openai-responses",
+      baseUrl: formatUrl({ protocol: "http:", hostname: address.address, port: address.port, pathname: "/v1" }),
+      apiKey: randomUUID(), // Single-use dummy value for the isolated Pi profile.
+      models: [{ id: modelId, reasoning: true, thinkingLevelMap: { off: null, minimal: null, max: "max" },
         compat: { supportsMidConvoEffort: true } }],
     };
     await writeFile(join(cwd, "models.json"), JSON.stringify({ providers: { fixture: provider } }));
@@ -86,12 +102,22 @@ async function exercise(enabled: boolean, outputs: Item[][]) {
     const child = run(process.execPath, [
       join(pi, bin.pi), "--offline", "--agent-dir", cwd, "--no-session", "--no-approve",
       "--no-extensions", "--no-skills", "--no-context-files", "--no-prompt-templates", "-e", root,
-      "--model", `fixture/${model}`, "--thinking", "high", "--tools", "read",
+      "--model", `fixture/${modelId}`, "--thinking", "high", "--tools", "read",
       ...(enabled ? ["--persistent"] : []), "-p", "Check fixtures",
     ], { cwd, timeout: 20_000, env: { PATH: process.env.PATH, HOME: cwd, PI_OFFLINE: "1", NO_COLOR: "1" } });
     // Print mode consumes piped stdin before the first prompt. execFile leaves
     // this pipe open until the parent explicitly signals EOF.
     child.child.stdin?.end();
+    if (outputs === "reject") {
+      let stderr = "";
+      await assert.rejects(child, (error: unknown) => {
+        assert.ok(error instanceof Error && "stderr" in error && "code" in error);
+        assert.ok(typeof error.code === "number" && error.code !== 0);
+        stderr = String(error.stderr);
+        return true;
+      });
+      return { requests, stderr };
+    }
     const { stdout, stderr } = await child;
     assert.match(stdout, /fixture complete/);
     assert.equal(requests.length, outputs.length, stderr);
@@ -135,6 +161,15 @@ test("Pi CLI: disabled by default, with Pi's native effort updates left untouche
   assert.equal(req.reasoning.experimental, undefined);
   assert.ok(req.input.some(i => i.type === "configuration_update"));
   assert.ok(req.tools.every(t => t.type !== "clock"));
+});
+
+test("Pi CLI: an alias reaches the server and HTTP 400 is shown without fallback", async () => {
+  const { requests, stderr } = await exercise(true, "reject");
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0]!.model, "fixture-alias");
+  assert.deepEqual(requests[0]!.reasoning.experimental, { persistent: { deadline: "24h" } });
+  assert.match(stderr, /Fixture model does not support persistent reasoning/);
+  assert.doesNotMatch(stderr, /未收到 reasoning_deadline/);
 });
 
 test("Pi CLI: warns on stderr if a gateway silently ignores the new option", async () => {

@@ -1,11 +1,15 @@
+// Author: Eric Yu
+// Date: 2026-12-14
+
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { API, MODEL, Replay, ResponseStream, isItem, persistentRequest } from "./responses.ts";
+import { Replay, ResponseStream, isItem, persistentRequest } from "./responses.ts";
 
 const STATUS = "astra-persistent";
-const REQUIREMENTS = `需要 ${MODEL} 和 ${API}（/v1/responses）。`;
 
 type Mode = {
   provider: string;
+  model: string;
+  api: string;
   history: Replay;
   stream?: { events: ResponseStream; preview?: string };
   deadline?: string;
@@ -17,8 +21,9 @@ function notify(ctx: ExtensionContext, text: string, warning = false) {
   else if (warning) console.error(`[astra-persistent] ${text}`);
 }
 
-function supported(model: ExtensionContext["model"]) {
-  return model?.id === MODEL && model.api === API;
+// Scope replay to the selection that the user enabled, not a capability list.
+function sameSelection(mode: Mode, model: ExtensionContext["model"]) {
+  return model?.provider === mode.provider && model.id === mode.model && model.api === mode.api;
 }
 
 function deadlineOf(item: unknown): string | undefined {
@@ -49,11 +54,14 @@ export default function astraPersistent(pi: ExtensionAPI) {
   }
 
   function enable(ctx: ExtensionContext) {
-    if (!ctx.model || !supported(ctx.model)) {
-      notify(ctx, `未开启 persistent：${REQUIREMENTS}`, true);
+    if (!ctx.model) {
+      notify(ctx, "请先选择模型。", true);
       return;
     }
-    if (!mode) mode = { provider: ctx.model.provider, history: new Replay() };
+    if (!mode || !sameSelection(mode, ctx.model)) {
+      const { provider, id, api } = ctx.model;
+      mode = { provider, model: id, api, history: new Replay() };
+    }
     render(ctx);
     notify(ctx, `${status()}。开启期间覆盖固定思考档位，可能增加耗时和费用。`);
   }
@@ -61,11 +69,11 @@ export default function astraPersistent(pi: ExtensionAPI) {
   pi.registerFlag("persistent", {
     type: "boolean",
     default: false,
-    description: "Request GPT-6.3 Astra persistent reasoning (24h, OpenAI Responses only)",
+    description: "Request persistent reasoning (24h, OpenAI Responses format)",
   });
 
   pi.registerCommand("persistent", {
-    description: "GPT-6.3 Astra 持久推理：/persistent [on|off|status]",
+    description: "持久推理：/persistent [on|off|status]",
     getArgumentCompletions(prefix) {
       const values = ["on", "off", "status"].filter(v => v.startsWith(prefix));
       return values.length ? values.map(value => ({ value, label: value })) : null;
@@ -73,7 +81,7 @@ export default function astraPersistent(pi: ExtensionAPI) {
     async handler(args, ctx) {
       const cmd = args.trim().toLowerCase() || (mode ? "off" : "on");
       if (cmd === "status") {
-        notify(ctx, supported(ctx.model) ? status() : `${status()}。${REQUIREMENTS}`);
+        notify(ctx, status());
       } else if (cmd !== "on" && cmd !== "off") {
         notify(ctx, "用法：/persistent [on|off|status]", true);
       } else if (!ctx.isIdle()) {
@@ -93,7 +101,7 @@ export default function astraPersistent(pi: ExtensionAPI) {
   });
   pi.on("session_tree", (_, ctx) => disable(ctx));
   pi.on("model_select", ({ model }, ctx) => {
-    if (mode && (!supported(model) || model.provider !== mode.provider)) disable(ctx);
+    if (mode && !sameSelection(mode, model)) disable(ctx);
   });
   pi.on("cache_warming_decision", () => {
     if (mode) return { action: "stop" };
@@ -122,10 +130,14 @@ export default function astraPersistent(pi: ExtensionAPI) {
   pi.on("before_provider_request", ({ payload }, ctx) => {
     if (!mode) return;
     discardStream(ctx);
-    if (!supported(ctx.model) || ctx.model?.provider !== mode.provider) return;
+    if (!sameSelection(mode, ctx.model)) {
+      disable(ctx);
+      return;
+    }
     const request = persistentRequest(payload, mode.history);
     if (!request) {
-      notify(ctx, "非 Astra 无状态 Responses 流式请求，未改写请求。", true);
+      disable(ctx);
+      notify(ctx, "当前请求不是无状态流式 Responses 格式，已关闭 persistent，原请求未改写。", true);
       return;
     }
     mode.stream = { events: new ResponseStream() };
@@ -133,7 +145,7 @@ export default function astraPersistent(pi: ExtensionAPI) {
   });
 
   pi.on("provider_stream_event", (event, ctx) => {
-    if (!mode?.stream || event.provider !== mode.provider || event.api !== API || event.model !== MODEL) return;
+    if (!mode?.stream || event.provider !== mode.provider || event.api !== mode.api || event.model !== mode.model) return;
     const data = event.data;
     if (!isItem(data)) return;
     if (data.type === "response.failed" || data.type === "error") {
