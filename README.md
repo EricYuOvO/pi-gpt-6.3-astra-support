@@ -65,6 +65,10 @@ The extension preserves Pi's tools and removes conflicting fixed `reasoning.effo
 
 `24h` is a time window, not a minimum runtime. The extension does not start a background worker, override network timeouts or renew an expired deadline. It switches off on `response.incomplete` with `reasoning_deadline_exceeded`. Replay state is in memory only. Reloading Pi, restoring a session or removing history during compaction can lose the original deadline. Stored-response chains, Conversations and background polling are outside the scope of this extension.
 
+## Contributing
+
+Fork the repository, make your changes on a branch and open a pull request against `main`. Please run `npm run check` and describe what you changed and how you tested it. The maintainer reviews contributions before merging.
+
 ## Development
 
 Test baseline: Node.js 22.19+ and Pi 1.10.0. The extension has no extra runtime dependencies. Run the following from a source checkout, not the install archive:
@@ -76,3 +80,7 @@ npm pack --dry-run --ignore-scripts
 ```
 
 The tests run the real Pi CLI against a temporary local server with isolated fixtures. They do not need real credentials or a live endpoint. Before relying on a particular endpoint, verify deadline continuity, new user turns, cancellation, latency and cost on that endpoint with authorization. Never commit credentials, endpoint addresses or personal configuration, including in tests.
+
+## License
+
+[MIT License](./LICENSE) · Copyright (c) 2026 Eric Yu.
